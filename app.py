@@ -85,6 +85,8 @@ def extract_links(url, domain, target_sections=None):
 
 def run_lighthouse(url):
     """Executes Lighthouse CLI on a target URL and captures full stdout/stderr logs."""
+    LIGHTHOUSE_PATH = r"C:\Users\YourName\AppData\Roaming\npm\lighthouse.cmd"
+
     safe_filename = (
         url.replace("https://", "")
         .replace("http://", "")
@@ -94,7 +96,7 @@ def run_lighthouse(url):
     base_output_path = os.path.join(OUTPUT_DIR, safe_filename)
 
     command = [
-        "lighthouse",
+        "LIGHTHOUSE_PATH",
         url,
         "--output=html",
         "--output=json",
