@@ -84,7 +84,7 @@ def extract_links(url, domain, target_sections=None):
 
 
 def run_lighthouse(url):
-    """Executes Lighthouse CLI on a target URL, generating HTML report & JSON scores."""
+    """Executes Lighthouse CLI on a target URL and captures full stdout/stderr logs."""
     safe_filename = (
         url.replace("https://", "")
         .replace("http://", "")
@@ -99,21 +99,41 @@ def run_lighthouse(url):
         "--output=html",
         "--output=json",
         f"--output-path={base_output_path}",
-        "--chrome-flags=--headless",
+        "--chrome-flags=--headless=new --no-sandbox --disable-gpu",
         "--quiet",
     ]
 
     try:
-        subprocess.run(command, check=True)
-        json_path = f"{base_output_path}.report.json"
-        html_path = f"{base_output_path}.report.html"
+        # Capture stderr and stdout to log exact errors if Lighthouse fails
+        result = subprocess.run(
+            command, check=True, capture_output=True, text=True
+        )
 
-        # Read JSON file to extract categorical scores (0 to 100)
+        # Handle different output naming behavior across Lighthouse CLI versions
+        json_path = f"{base_output_path}.report.json"
+        if not os.path.exists(json_path):
+            json_path = f"{base_output_path}.json"
+
+        html_path = f"{base_output_path}.report.html"
+        if not os.path.exists(html_path):
+            html_path = f"{base_output_path}.html"
+
+        if not os.path.exists(json_path):
+            return {
+                "Performance": None,
+                "Accessibility": None,
+                "Best Practices": None,
+                "SEO": None,
+                "Report Path": None,
+                "Error": "Report file missing post-execution",
+                "Log": result.stderr or result.stdout or "No log output recorded.",
+            }
+
         with open(json_path, "r", encoding="utf-8") as f:
             data = json.load(f)
 
         categories = data.get("categories", {})
-        scores = {
+        return {
             "Performance": int(
                 categories.get("performance", {}).get("score", 0) * 100
             ),
@@ -125,9 +145,21 @@ def run_lighthouse(url):
             ),
             "SEO": int(categories.get("seo", {}).get("score", 0) * 100),
             "Report Path": os.path.abspath(html_path),
+            "Error": "Success",
+            "Log": "Executed successfully.",
         }
-        return scores
 
+    except subprocess.CalledProcessError as e:
+        error_msg = e.stderr.strip() if e.stderr else "CLI failed with non-zero exit code"
+        return {
+            "Performance": None,
+            "Accessibility": None,
+            "Best Practices": None,
+            "SEO": None,
+            "Report Path": None,
+            "Error": "CLI Failure",
+            "Log": error_msg,
+        }
     except Exception as e:
         return {
             "Performance": None,
@@ -135,7 +167,8 @@ def run_lighthouse(url):
             "Best Practices": None,
             "SEO": None,
             "Report Path": None,
-            "Error": str(e),
+            "Error": "Exception",
+            "Log": str(e),
         }
 
 
@@ -146,7 +179,7 @@ st.set_page_config(
 
 st.title("⚡ Automated Website Lighthouse Auditor")
 st.write(
-    "Discovers unique pages across **navigation, body, and footer**, extracts navigation links on subpages, and audits each with Lighthouse."
+    "Discovers unique pages across **navigation, body, and footer**, extracts subpage navigation links, and audits each with Lighthouse."
 )
 
 target_url = st.text_input(
@@ -195,6 +228,7 @@ if start_audit:
 
             # Step 3: Run Audits
             audit_results = []
+            error_logs = {}
             sorted_urls = sorted(discovered_urls)
 
             for idx, page_url in enumerate(sorted_urls):
@@ -205,6 +239,7 @@ if start_audit:
 
                 result_entry = {
                     "URL": page_url,
+                    "Status / Error": scores.get("Error"),
                     "Performance": scores.get("Performance"),
                     "Accessibility": scores.get("Accessibility"),
                     "Best Practices": scores.get("Best Practices"),
@@ -212,6 +247,10 @@ if start_audit:
                     "Report": scores.get("Report Path"),
                 }
                 audit_results.append(result_entry)
+
+                if scores.get("Error") != "Success":
+                    error_logs[page_url] = scores.get("Log")
+
                 progress_bar.progress((idx + 1) / total_urls)
 
             status_box.success("All Lighthouse audits completed!")
@@ -224,11 +263,12 @@ if start_audit:
                 df,
                 column_config={
                     "URL": st.column_config.LinkColumn("Page URL"),
+                    "Status / Error": st.column_config.TextColumn("Status / Error"),
                     "Performance": st.column_config.NumberColumn(
-                        "Performance", format="%d  pts"
+                        "Performance", format="%d pts"
                     ),
                     "Accessibility": st.column_config.NumberColumn(
-                        "Accessibility", format="%d  pts"
+                        "Accessibility", format="%d pts"
                     ),
                     "Best Practices": st.column_config.NumberColumn(
                         "Best Practices", format="%d pts"
@@ -243,6 +283,16 @@ if start_audit:
                 hide_index=True,
                 use_container_width=True,
             )
+
+            # Step 5: Display Error Logs Expander if failures occurred
+            if error_logs:
+                st.error(f"⚠️ {len(error_logs)} page audit(s) encountered errors.")
+                with st.expander("🔍 Click to view detailed Error Logs"):
+                    for failed_url, log in error_logs.items():
+                        st.markdown(f"**URL:** `{failed_url}`")
+                        st.code(log, language="shell")
+            else:
+                st.success("🎉 All audits completed with no execution errors!")
 
             # Option to download raw CSV
             csv_data = df.to_csv(index=False).encode("utf-8")
