@@ -12,8 +12,34 @@ import streamlit as st
 OUTPUT_DIR = "./lighthouse_reports"
 TIMEOUT = 10
 
-# Programmatically resolve the executable path across Windows, macOS, and Linux
-LIGHTHOUSE_PATH = shutil.which("lighthouse") or shutil.which("lighthouse.cmd")
+def find_lighthouse_path():
+    # 1. Try standard PATH search
+    path = shutil.which("lighthouse") or shutil.which("lighthouse.cmd")
+    if path:
+        return path
+
+    # 2. Check common macOS global installation paths
+    mac_paths = [
+        "/opt/homebrew/bin/lighthouse",  # Apple Silicon Homebrew
+        "/usr/local/bin/lighthouse",  # Intel Homebrew / Global NPM
+        os.path.expanduser("~/.npm-global/bin/lighthouse"),  # Custom NPM prefix
+    ]
+
+    # 3. Check NVM installations (searches active/installed node versions)
+    nvm_dir = os.path.expanduser("~/.nvm/versions/node")
+    if os.path.exists(nvm_dir):
+        for node_ver in os.listdir(nvm_dir):
+            candidate = os.path.join(nvm_dir, node_ver, "bin", "lighthouse")
+            mac_paths.append(candidate)
+
+    for candidate in mac_paths:
+        if os.path.exists(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+
+    return None
+
+
+LIGHTHOUSE_PATH = find_lighthouse_path()
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
