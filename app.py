@@ -110,7 +110,7 @@ def run_lighthouse(url):
     try:
         # Capture stderr and stdout to log exact errors if Lighthouse fails
         result = subprocess.run(
-            command, check=True, capture_output=True, text=True
+            command, check=True, capture_output=True, text=True, shell=True
         )
 
         # Handle different output naming behavior across Lighthouse CLI versions
