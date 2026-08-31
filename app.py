@@ -1,15 +1,19 @@
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import urllib.parse
 from bs4 import BeautifulSoup
 import pandas as pd
 import requests
 import streamlit as st
-from pathlib import Path
 
 OUTPUT_DIR = "./lighthouse_reports"
 TIMEOUT = 10
+
+# Programmatically resolve the executable path across Windows, macOS, and Linux
+LIGHTHOUSE_PATH = shutil.which("lighthouse") or shutil.which("lighthouse.cmd")
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -85,9 +89,17 @@ def extract_links(url, domain, target_sections=None):
 
 
 def run_lighthouse(url):
-    """Executes Lighthouse CLI on a target URL and captures full stdout/stderr logs."""
-    LIGHTHOUSE_PATH = str(
-    Path("C:/Users/harry/AppData/Roaming/npm/lighthouse.cmd"))
+    """Executes Lighthouse CLI on a target URL."""
+    if not LIGHTHOUSE_PATH:
+        return {
+            "Performance": None,
+            "Accessibility": None,
+            "Best Practices": None,
+            "SEO": None,
+            "Report Path": None,
+            "Error": "CLI Missing",
+            "Log": "Lighthouse executable not found in system PATH. Install it globally via 'npm install -g lighthouse'.",
+        }
 
     safe_filename = (
         url.replace("https://", "")
@@ -98,22 +110,21 @@ def run_lighthouse(url):
     base_output_path = os.path.join(OUTPUT_DIR, safe_filename)
 
     command = [
-        LIGHTHOUSE_PATH,
-        url,
+        f'"{LIGHTHOUSE_PATH}"',
+        f'"{url}"',
         "--output=html",
         "--output=json",
-        f"--output-path={base_output_path}",
-        "--chrome-flags=--headless=new --no-sandbox --disable-gpu",
+        f'--output-path="{base_output_path}"',
+        '--chrome-flags="--headless=new --no-sandbox --disable-gpu"',
         "--quiet",
     ]
+    command_str = " ".join(command)
 
     try:
-        # Capture stderr and stdout to log exact errors if Lighthouse fails
         result = subprocess.run(
-            command, check=True, capture_output=True, text=True, shell=True
+            command_str, check=True, capture_output=True, text=True, shell=True
         )
 
-        # Handle different output naming behavior across Lighthouse CLI versions
         json_path = f"{base_output_path}.report.json"
         if not os.path.exists(json_path):
             json_path = f"{base_output_path}.json"
@@ -176,6 +187,72 @@ def run_lighthouse(url):
         }
 
 
+def render_animated_progress_bar(percent, current_item, total_items, current_url):
+    """Renders a custom CSS animated progress bar with percentage indicator."""
+    progress_html = f"""
+    <style>
+        .custom-progress-container {{
+            width: 100%;
+            background-color: #262730;
+            border-radius: 8px;
+            padding: 3px;
+            box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2);
+            margin-top: 10px;
+            margin-bottom: 15px;
+        }}
+        .custom-progress-bar {{
+            height: 24px;
+            width: {percent}%;
+            background: linear-gradient(90deg, #ff4b4b 0%, #ff8c00 50%, #00c853 100%);
+            background-size: 200% 100%;
+            animation: stripe-move 2s linear infinite;
+            border-radius: 6px;
+            transition: width 0.4s ease-in-out;
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            padding-right: 10px;
+            color: white;
+            font-weight: bold;
+            font-size: 13px;
+            text-shadow: 0px 1px 2px rgba(0,0,0,0.6);
+        }}
+        @keyframes stripe-move {{
+            0% {{ background-position: 0% 50%; }}
+            50% {{ background-position: 100% 50%; }}
+            100% {{ background-position: 0% 50%; }}
+        }}
+        .progress-text-container {{
+            display: flex;
+            justify-content: space-between;
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 5px;
+        }}
+        .current-url-text {{
+            font-size: 13px;
+            color: #808495;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 80%;
+        }}
+    </style>
+    
+    <div>
+        <div class="progress-text-container">
+            <span>Audit Progress: {current_item} of {total_items} pages</span>
+            <span>{percent}%</span>
+        </div>
+        <div class="custom-progress-container">
+            <div class="custom-progress-bar">{percent}%</div>
+        </div>
+        <div class="current-url-text"><b>Auditing:</b> {current_url}</div>
+    </div>
+    """
+    return progress_html
+
+
 # --- STREAMLIT UI ---
 st.set_page_config(
     page_title="Lighthouse Site Auditor", page_icon="⚡", layout="wide"
@@ -186,6 +263,11 @@ st.write(
     "Discovers unique pages across **navigation, body, and footer**, extracts subpage navigation links, and audits each with Lighthouse."
 )
 
+if not LIGHTHOUSE_PATH:
+    st.error(
+        "⚠️ **Lighthouse CLI executable not found.** Please ensure Node.js is installed and run `npm install -g lighthouse` in your terminal."
+    )
+
 target_url = st.text_input(
     "Enter Website URL:", placeholder="https://example.com"
 )
@@ -194,6 +276,8 @@ start_audit = st.button("Start Audit", type="primary")
 if start_audit:
     if not target_url:
         st.error("Please enter a valid URL.")
+    elif not LIGHTHOUSE_PATH:
+        st.error("Cannot start audit: Lighthouse executable is not installed or not in PATH.")
     else:
         domain = urllib.parse.urlparse(target_url).netloc
         if not domain:
@@ -201,7 +285,7 @@ if start_audit:
         else:
             root_url = normalize_url(target_url)
             status_box = st.empty()
-            progress_bar = st.progress(0)
+            progress_container = st.empty()
 
             # Step 1: Discover Depth 1 URLs
             status_box.info(
@@ -230,15 +314,23 @@ if start_audit:
                 f"Crawl finished. Discovered **{total_urls}** unique pages. Starting Lighthouse audits..."
             )
 
-            # Step 3: Run Audits
+            # Step 3: Run Audits with Animated Progress Bar
             audit_results = []
             error_logs = {}
             sorted_urls = sorted(discovered_urls)
 
-            for idx, page_url in enumerate(sorted_urls):
-                status_box.text(
-                    f"Auditing page ({idx + 1}/{total_urls}): {page_url}"
+            for idx, page_url in enumerate(sorted_urls, 1):
+                # Calculate percentage integer
+                percent_complete = int((idx / total_urls) * 100)
+
+                # Update animated progress UI element
+                progress_container.markdown(
+                    render_animated_progress_bar(
+                        percent_complete, idx, total_urls, page_url
+                    ),
+                    unsafe_allow_html=True,
                 )
+
                 scores = run_lighthouse(page_url)
 
                 result_entry = {
@@ -254,8 +346,6 @@ if start_audit:
 
                 if scores.get("Error") != "Success":
                     error_logs[page_url] = scores.get("Log")
-
-                progress_bar.progress((idx + 1) / total_urls)
 
             status_box.success("All Lighthouse audits completed!")
 
