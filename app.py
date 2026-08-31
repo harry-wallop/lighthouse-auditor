@@ -96,7 +96,7 @@ def run_lighthouse(url):
     base_output_path = os.path.join(OUTPUT_DIR, safe_filename)
 
     command = [
-        "LIGHTHOUSE_PATH",
+        LIGHTHOUSE_PATH,
         url,
         "--output=html",
         "--output=json",
