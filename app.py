@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 import pandas as pd
 import requests
 import streamlit as st
+from pathlib import Path
 
 OUTPUT_DIR = "./lighthouse_reports"
 TIMEOUT = 10
@@ -85,7 +86,8 @@ def extract_links(url, domain, target_sections=None):
 
 def run_lighthouse(url):
     """Executes Lighthouse CLI on a target URL and captures full stdout/stderr logs."""
-    LIGHTHOUSE_PATH = r"C:\Users\harry\AppData\Roaming\npm\lighthouse.cmd"
+    LIGHTHOUSE_PATH = str(
+    Path("C:/Users/harry/AppData/Roaming/npm/lighthouse.cmd"))
 
     safe_filename = (
         url.replace("https://", "")
